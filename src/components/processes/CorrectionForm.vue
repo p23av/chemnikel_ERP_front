@@ -6,6 +6,9 @@ import { useAuthStore } from '@/stores/auth'
 import type { User } from '@/stores/auth'
 
 import { useLinesStore } from '@/stores/lines'
+import { useNotificationsStore } from '@/stores/notifications'
+
+const notifications = useNotificationsStore()
 const linesStore = useLinesStore()
 
 const authStore = useAuthStore()
@@ -111,12 +114,20 @@ watch(show, (val) => emit('update:modelValue', val))
 // })
 onMounted(async () => {
   try {
-    await Promise.all([
-      linesStore.init(),
-      authStore.fetchAllUsers().then((fetchedUsers) => {
-        users.value = fetchedUsers
-      }),
-    ])
+    if (authStore.user?.role === 'worker') {
+      // Рабочему список пользователей недоступен (403): исполнитель — только он сам
+      if (authStore.user) {
+        users.value = [authStore.user]
+      }
+      await linesStore.init()
+    } else {
+      await Promise.all([
+        linesStore.init(),
+        authStore.fetchAllUsers().then((fetchedUsers) => {
+          users.value = fetchedUsers
+        }),
+      ])
+    }
   } catch (error) {
     console.error('Error loading data:', error)
   }
@@ -166,15 +177,15 @@ watch(correctionType, (type) => {
 // ========== МЕТОДЫ ==========
 function save() {
   if (!form.value.line) {
-    alert('Выберите линию')
+    notifications.warning('Выберите линию')
     return
   }
   if (!form.value.subline) {
-    alert('Выберите ванну')
+    notifications.warning('Выберите ванну')
     return
   }
   if (correctionType.value === 'volume' && (!form.value.amount || form.value.amount <= 0)) {
-    alert('Введите количество для долива')
+    notifications.warning('Введите количество для долива')
     return
   }
 

@@ -83,6 +83,36 @@ export const useNotificationsStore = defineStore('notifications', () => {
   }
 
   /**
+   * Создает уведомление об ошибке
+   * Категория 0 - top-right, липкое (закрывается вручную), чтобы ошибку точно прочитали
+   * @param message - текст сообщения для пользователя
+   * @returns {string} - идентификатор созданного уведомления
+   */
+  const error = (message: string): string => {
+    return add({
+      type: 'error',
+      category: 0, // top-right без автозакрытия
+      title: 'Ошибка',
+      message,
+    })
+  }
+
+  /**
+   * Создает предупреждающее уведомление (например, валидация форм)
+   * Категория 1 - bottom-right (автозакрытие через 3 секунды)
+   * @param message - текст сообщения для пользователя
+   * @returns {string} - идентификатор созданного уведомления
+   */
+  const warning = (message: string): string => {
+    return add({
+      type: 'warning',
+      category: 1, // bottom-right с автозакрытием
+      title: 'Внимание',
+      message,
+    })
+  }
+
+  /**
    * Перемещает уведомление в архив
    * @param id - идентификатор уведомления для архивации
    */
@@ -138,5 +168,9 @@ export const useNotificationsStore = defineStore('notifications', () => {
     remove,
     /** @type {function(string): string} Создает информационное уведомление */
     info,
+    /** @type {function(string): string} Создает уведомление об ошибке */
+    error,
+    /** @type {function(string): string} Создает предупреждающее уведомление */
+    warning,
   }
 })

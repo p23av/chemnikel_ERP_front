@@ -17,6 +17,7 @@ interface AuthState {
   refreshToken: string | null
   url: string
   isLoading: boolean
+  ownerManagerMode: boolean
 }
 
 export const useAuthStore = defineStore('auth', {
@@ -24,13 +25,23 @@ export const useAuthStore = defineStore('auth', {
     user: null,
     accessToken: null,
     refreshToken: null,
-    url: 'http://api.p23av.ru',
+    url: 'https://api.p23av.ru',
     isLoading: false,
+    // Собственник: страница «Заказы» по умолчанию в режиме просмотра,
+    // флаг переключает её в рабочий режим менеджера (сохраняется между сессиями)
+    ownerManagerMode: localStorage.getItem('owner_manager_mode') === '1',
   }),
 
   getters: {
     isAuthenticated: (state) => !!state.user,
-    // Убрал лишние проверки, оставил только базовые
+    // Собственник в режиме просмотра: все действия на доске заказов скрыты
+    isOwnerViewOnly: (state) => state.user?.role === 'owner' && !state.ownerManagerMode,
+    // Полное управление записями (создание/редактирование/удаление):
+    // менеджер всегда, собственник — в режиме менеджера
+    canManage: (state) => {
+      const role = state.user?.role
+      return role === 'manager' || (role === 'owner' && state.ownerManagerMode)
+    },
   },
 
   actions: {
@@ -45,6 +56,7 @@ export const useAuthStore = defineStore('auth', {
         const data = await api('/auth/token/', {
           method: 'POST',
           body: { username, password },
+          timeout: 15000, // не виснуть вечно, если сервер недоступен
         })
 
         this.setTokens(data.access, data.refresh)
@@ -272,6 +284,12 @@ export const useAuthStore = defineStore('auth', {
     setAccessToken(access: string) {
       this.accessToken = access
       localStorage.setItem('access_token', access)
+    },
+
+    /** Переключение собственника между режимом просмотра и режимом менеджера */
+    toggleOwnerManagerMode() {
+      this.ownerManagerMode = !this.ownerManagerMode
+      localStorage.setItem('owner_manager_mode', this.ownerManagerMode ? '1' : '0')
     },
   },
 })

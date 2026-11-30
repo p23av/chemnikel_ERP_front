@@ -8,6 +8,11 @@ export interface Order {
   status: number // 0-активный, 1-выполнен
   created_at: string
   updated_at?: string
+  // Поля, вшитые бэкендом в заказ — доска работает без доступа к справочникам
+  product_name?: string
+  customer_name?: string
+  product_coating?: Record<string, number | string>
+  status_display?: string
 }
 
 export const useOrdersStore = defineStore('orders', {

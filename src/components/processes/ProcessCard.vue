@@ -8,8 +8,8 @@ import type { User } from '@/stores/auth'
 
 const props = defineProps<{
   process: Process
-  startHour: number // начало шкалы, например 8
-  endHour: number // конец шкалы, например 20
+  startHour?: number // начало шкалы, например 8
+  endHour?: number // конец шкалы, например 20
   cellHeight?: number // высота одного часа, по умолчанию 60px
   lineName?: string // название линии (никель, медь и т.д.)
 }>()
@@ -25,7 +25,9 @@ const authStore = useAuthStore()
 const users = ref<User[]>([])
 
 // Загрузить пользователей при монтировании
+// Рабочему список пользователей недоступен (403) — пропускаем, имя исполнителя не показываем
 onMounted(async () => {
+  if (authStore.user?.role === 'worker') return
   try {
     users.value = await authStore.fetchAllUsers()
   } catch (error: unknown) {
@@ -47,33 +49,42 @@ const worker = computed(() => {
 
 // Название для отображения
 const displayTitle = computed(() => {
-  if (!order.value || !product.value) return `Заказ #${props.process.order}`
-  return `#${order.value.id} ${product.value.name}`
+  const name = product.value?.name || order.value?.product_name
+  if (!order.value || !name) return `Заказ #${props.process.order}`
+  return `#${order.value.id} ${name}`
 })
 
-const cellHeight = computed(() => props.cellHeight ?? 48)
+// const cellHeight = computed(() => props.cellHeight ?? 48)
 
 // Вычисляем смещение и высоту карточки
-const topOffset = computed(() => {
-  if (!props.process.start_time) return 0
+const topOffset = 0
+// const topOffset = computed(() => {
+//   if (!props.process.start_time) return 0
 
-  const start = new Date(props.process.start_time)
-  const startMinutes = start.getMinutes()
+//   const start = new Date(props.process.start_time)
+//   const startMinutes = start.getMinutes()
 
-  // Смещение внутри ячейки: минуты / 60 * высота ячейки
-  const minutesOffset = (startMinutes / 60) * cellHeight.value
+//   // Смещение внутри ячейки: минуты / 60 * высота ячейки
+//   const minutesOffset = (startMinutes / 60) * cellHeight.value
 
-  return minutesOffset
-})
+//   return minutesOffset
+// })
 
-const height = computed(() => {
-  if (!props.process.start_time || !props.process.end_time) return cellHeight.value
+const height = 80
+// const height = computed(() => {
+//   if (!props.process.start_time || !props.process.end_time) return cellHeight.value
 
-  const start = new Date(props.process.start_time)
-  const end = new Date(props.process.end_time)
-  const durationHours = (end.getTime() - start.getTime()) / (1000 * 60 * 60)
-  return Math.max(durationHours * cellHeight.value, 25) // минимальная высота 25px
-})
+//   const start = new Date(props.process.start_time)
+//   const end = new Date(props.process.end_time)
+//   const durationHours = (end.getTime() - start.getTime()) / (1000 * 60 * 60)
+
+//   // Если нет startHour и endHour (режим списка), возвращаем фиксированную высоту
+//   if (props.startHour === undefined || props.endHour === undefined) {
+//     return 60 // фиксированная высота для списка
+//   }
+
+//   return Math.max(durationHours * cellHeight.value, 25)
+// })
 
 // Цвет по статусу (теперь по наличию end_time)
 const bgColor = computed(() => {
@@ -105,9 +116,8 @@ function handleEdit() {
 
 function handleDelete(event: Event) {
   event.stopPropagation()
-  if (confirm('Удалить этот процесс?')) {
-    emit('delete', props.process.id)
-  }
+  // Подтверждение удаления показывает родитель (CustomersView) через confirmDanger
+  emit('delete', props.process.id)
 }
 </script>
 
@@ -125,7 +135,14 @@ function handleDelete(event: Event) {
       <div class="process-title">{{ displayTitle }}</div>
 
       <span>{{ process.quantity }} шт.</span>
-      <button class="delete-btn" @click="handleDelete" title="Удалить">×</button>
+      <button
+        v-if="authStore.canManage"
+        class="delete-btn"
+        @click="handleDelete"
+        title="Удалить"
+      >
+        ×
+      </button>
     </div>
 
     <div class="process-info">

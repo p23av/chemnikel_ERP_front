@@ -8,6 +8,9 @@ import { useCustomersStore } from '@/stores/customers'
 import { useCorrectionsStore } from '@/stores/corrections'
 import { useBoilingsStore } from '@/stores/boilings'
 import { useLinesStore } from '@/stores/lines'
+import { useAuthStore } from '@/stores/auth'
+import { useNotificationsStore } from '@/stores/notifications'
+import { useDialog } from '@/composables/useDialog'
 
 import type { Order } from '@/stores/orders'
 import type { Process } from '@/stores/processes'
@@ -19,10 +22,67 @@ import ProcessCalendar from '@/components/processes/ProcessCalendar.vue'
 import ProcessForm from '@/components/processes/ProcessForm.vue'
 import CorrectionForm from '@/components/processes/CorrectionForm.vue'
 import BoilingForm from '@/components/processes/BoilingForm.vue'
+import ProcessListView from '@/components/processes/ProcessListView.vue'
+
+const notifications = useNotificationsStore()
+const dialog = useDialog()
 
 const selectedProcessDate = ref<Date>(resetTime(new Date()))
 
+// Управление датой (для панели управления)
+const normalizeDate = (date: Date): Date => {
+  const normalized = new Date(date)
+  normalized.setHours(0, 0, 0, 0)
+  return normalized
+}
+
+const goToPreviousDate = () => {
+  const newDate = new Date(selectedProcessDate.value)
+  newDate.setDate(newDate.getDate() - 1)
+  selectedProcessDate.value = normalizeDate(newDate)
+  // refreshData()
+}
+
+const goToNextDate = () => {
+  const newDate = new Date(selectedProcessDate.value)
+  const today = normalizeDate(new Date())
+  newDate.setDate(newDate.getDate() + 1)
+  if (normalizeDate(newDate) <= today) {
+    selectedProcessDate.value = normalizeDate(newDate)
+    // refreshData()
+  }
+}
+
+const goToTodayDate = () => {
+  selectedProcessDate.value = normalizeDate(new Date())
+  // refreshData()
+}
+
+const formattedSelectedDate = computed(() => {
+  return selectedProcessDate.value.toLocaleDateString('ru-RU', {
+    weekday: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+})
+
+const isFutureDate = computed(() => {
+  const today = normalizeDate(new Date())
+  return normalizeDate(selectedProcessDate.value) > today
+})
+
+// Настройки временного диапазона (только для календаря)
+const timeRange = ref({ start: 8, end: 20 })
+
 // хранилища
+const authStore = useAuthStore()
+// Рабочий: доска без кнопок управления заказами (создание/редактирование/удаление)
+const isWorker = computed(() => authStore.user?.role === 'worker')
+// Собственник: по умолчанию доска в режиме просмотра; «режим менеджера» включается кнопкой
+const isOwner = computed(() => authStore.user?.role === 'owner')
+const isOwnerViewOnly = computed(() => authStore.isOwnerViewOnly)
+const canManage = computed(() => authStore.canManage)
 const ordersStore = useOrdersStore()
 const processesStore = useProcessesStore()
 const productsStore = useProductsStore()
@@ -40,6 +100,8 @@ onMounted(async () => {
   await loadInitialData()
   console.log('Прогресс заказов:', debugProgress.value)
 })
+
+const processViewType = ref<'calendar' | 'list'>('list') // по умолчанию новый вид
 
 // Функция для сброса времени (только дата)
 function resetTime(date: Date): Date {
@@ -64,13 +126,18 @@ async function loadInitialData() {
       selectedProcessDate.value.getMonth() + 1,
       0,
     )
-    await Promise.all([
+    const fetches: Promise<unknown>[] = [
       ordersStore.fetchOrders(),
       processesStore.fetchProcesses(),
-      productsStore.fetchProducts(),
       correctionsStore.fetchCorrections(startOfMonth, endOfMonth),
       boilingsStore.fetchBoilings(startOfMonth, endOfMonth),
-    ])
+    ]
+    // Справочник деталей недоступен рабочему (403) — доска берёт названия
+    // и покрытие из полей product_name/customer_name/product_coating самого заказа
+    if (!isWorker.value) {
+      fetches.push(productsStore.fetchProducts())
+    }
+    await Promise.all(fetches)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
     loadError.value = error.message || 'Ошибка загрузки данных'
@@ -81,6 +148,61 @@ async function loadInitialData() {
 }
 
 const boilings = computed(() => boilingsStore.boilings)
+
+// ======== Сводка для собственника ========
+// Загрузка линий за выбранный день: занятые минуты процессов и кипений
+// против ёмкости (число ванн линии × 12 рабочих часов, 8:00–20:00)
+const WORKDAY_MINUTES = 12 * 60
+
+const isSameDay = (dt: Date, day: Date) =>
+  dt.getFullYear() === day.getFullYear() &&
+  dt.getMonth() === day.getMonth() &&
+  dt.getDate() === day.getDate()
+
+const lineLoadStats = computed(() => {
+  const day = selectedProcessDate.value
+  return linesStore.lines
+    .filter((line) => line.is_active !== false)
+    .map((line) => {
+      const sublines = linesStore.getSublinesByLine(line.id)
+      const capacity = sublines.length * WORKDAY_MINUTES
+
+      let busy = 0
+      for (const proc of allProcesses.value) {
+        if (proc.line !== line.id || !proc.start_time) continue
+        const start = new Date(proc.start_time)
+        if (!isSameDay(start, day)) continue
+        const end = proc.end_time ? new Date(proc.end_time) : new Date()
+        busy += Math.max(0, (end.getTime() - start.getTime()) / 60000)
+      }
+      for (const b of boilings.value) {
+        const subline = sublines.find((s) => s.id === b.subline)
+        if (!subline || !b.start_time) continue
+        const start = new Date(b.start_time)
+        if (!isSameDay(start, day)) continue
+        const end = b.end_time ? new Date(b.end_time) : new Date()
+        busy += Math.max(0, (end.getTime() - start.getTime()) / 60000)
+      }
+
+      const percent = capacity > 0 ? Math.min(100, Math.round((busy / capacity) * 100)) : 0
+      return {
+        id: line.id,
+        name: line.name,
+        sublinesCount: sublines.length,
+        busyHours: Math.round((busy / 60) * 10) / 10,
+        idleHours: Math.round(Math.max(0, capacity - busy) / 6) / 10,
+        percent,
+      }
+    })
+})
+
+const ownerSummary = computed(() => ({
+  active: activeOrders.value.length,
+  completed: completedOrders.value.length,
+  completedToday: completedOrders.value.filter((o) =>
+    isSameDay(new Date(o.updated_at || o.created_at), new Date()),
+  ).length,
+}))
 
 // данные
 const orders = computed(() => {
@@ -166,7 +288,7 @@ const saveCorrection = async (correctionData: Correction) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
     console.error('Ошибка при сохранении коррекции:', error)
-    alert(error.message || 'Не удалось сохранить коррекцию')
+    notifications.error(error.message || 'Не удалось сохранить коррекцию')
   }
 }
 const saveBoiling = async (boilingData: Boiling) => {
@@ -189,7 +311,7 @@ const saveBoiling = async (boilingData: Boiling) => {
     editingBoiling.value = null
   } catch (error: any) {
     console.error('Ошибка при сохранении кипения:', error)
-    alert(error.message || 'Не удалось сохранить запись о кипении')
+    notifications.error(error.message || 'Не удалось сохранить запись о кипении')
   }
 }
 
@@ -249,33 +371,35 @@ const completedOrders = computed(() => {
 
 // Обработчик редактирования коррекции
 const handleEditCorrection = async (correction: Correction) => {
+  if (isOwnerViewOnly.value) return // режим просмотра для собственника
   editingCorrection.value = correction
   showCorrectionForm.value = true
 }
 const handleEditBoiling = (boiling: Boiling) => {
+  if (isOwnerViewOnly.value) return // режим просмотра для собственника
   editingBoiling.value = boiling
   showBoilingForm.value = true
 }
 
 // Обработчик удаления коррекции
 const handleDeleteCorrection = async (id: number) => {
-  if (!confirm('Удалить эту коррекцию?')) return
+  if (!(await dialog.confirmDanger('Удалить эту коррекцию?'))) return
 
   try {
     await correctionsStore.deleteCorrection(id)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
     console.error('Ошибка при удалении коррекции:', error)
-    alert(error.message || 'Не удалось удалить коррекцию')
+    notifications.error(error.message || 'Не удалось удалить коррекцию')
   }
 }
 const handleDeleteBoiling = async (id: number) => {
-  if (!confirm('Удалить запись о кипении?')) return
+  if (!(await dialog.confirmDanger('Удалить запись о кипении?'))) return
   try {
     await boilingsStore.deleteBoiling(id)
   } catch (error: any) {
     console.error('Ошибка при удалении кипения:', error)
-    alert(error.message || 'Не удалось удалить запись о кипении')
+    notifications.error(error.message || 'Не удалось удалить запись о кипении')
   }
 }
 
@@ -286,18 +410,19 @@ function addOrder() {
 }
 
 function editOrder(id: number) {
+  if (isOwnerViewOnly.value) return // режим просмотра для собственника
   editingOrder.value = ordersStore.getOrderById(id) || null
   showOrderForm.value = true
 }
 
 async function deleteOrder(id: number) {
-  if (!confirm('Удалить этот заказ?')) return
+  if (!(await dialog.confirmDanger('Удалить этот заказ?'))) return
   try {
     await ordersStore.deleteOrder(id)
     if (selectedOrder.value?.id === id) selectedOrder.value = null
   } catch (err) {
     console.error('Ошибка при удалении заказа:', err)
-    alert('Не удалось удалить заказ')
+    notifications.error('Не удалось удалить заказ')
   }
 }
 
@@ -329,17 +454,18 @@ function addProcess(payload: { line: number; subline: number }) {
 }
 
 function editProcess(id: number) {
+  if (isOwnerViewOnly.value) return // режим просмотра для собственника
   editingProcess.value = processesStore.getProcessById(id) || null
   showProcessForm.value = true
 }
 
 async function deleteProcess(id: number) {
-  if (!confirm('Удалить этот процесс?')) return
+  if (!(await dialog.confirmDanger('Удалить этот процесс?'))) return
   try {
     await processesStore.deleteProcess(id)
   } catch (err) {
     console.error('Ошибка при удалении процесса:', err)
-    alert('Не удалось удалить процесс')
+    notifications.error('Не удалось удалить процесс')
   }
 }
 
@@ -360,7 +486,7 @@ async function saveProcess(data: Omit<Process, 'id'> & { id?: number }) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (err: any) {
     console.error('Ошибка при сохранении процесса:', err)
-    alert(err.message || 'Не удалось сохранить процесс')
+    notifications.error(err.message || 'Не удалось сохранить процесс')
   }
 }
 
@@ -528,7 +654,7 @@ async function toggleOrderStatus(order: any) {
   const newStatus = order.status === 0 ? 1 : 0
   const action = newStatus === 1 ? 'завершить' : 'вернуть в работу'
 
-  if (!confirm(`Вы уверены, что хотите ${action} заказ #${order.id}?`)) {
+  if (!(await dialog.confirm(`Вы уверены, что хотите ${action} заказ #${order.id}?`))) {
     return
   }
 
@@ -542,10 +668,12 @@ async function toggleOrderStatus(order: any) {
     // Обновляем локальные данные
     refreshData()
 
-    alert(`Заказ #${order.id} ${newStatus === 1 ? 'завершен' : 'возвращен в работу'}!`)
+    notifications.success(
+      `Заказ #${order.id} ${newStatus === 1 ? 'завершен' : 'возвращен в работу'}!`,
+    )
   } catch (err: unknown) {
     console.error('Ошибка при изменении статуса заказа:', err)
-    alert('Не удалось изменить статус заказа')
+    notifications.error('Не удалось изменить статус заказа')
   }
 }
 
@@ -571,13 +699,56 @@ const debugProgress = computed(() => {
       </div>
     </div>
     <div class="orders-processes" v-else>
+      <!-- === СВОДКА ДЛЯ СОБСТВЕННИКА === -->
+      <section v-if="isOwner" class="panel owner-summary">
+        <header class="panel-header">
+          <h2>Обзор производства</h2>
+        </header>
+        <div class="summary-cards">
+          <div class="summary-card">
+            <div class="summary-value">{{ ownerSummary.active }}</div>
+            <div class="summary-label">заказов в работе</div>
+          </div>
+          <div class="summary-card">
+            <div class="summary-value">{{ ownerSummary.completedToday }}</div>
+            <div class="summary-label">выполнено сегодня</div>
+          </div>
+          <div class="summary-card">
+            <div class="summary-value">{{ ownerSummary.completed }}</div>
+            <div class="summary-label">выполнено всего</div>
+          </div>
+        </div>
+        <div class="load-table">
+          <div class="load-title">Загрузка линий за {{ formattedSelectedDate }}:</div>
+          <div v-for="stat in lineLoadStats" :key="stat.id" class="load-row">
+            <span class="load-name">{{ stat.name }} ({{ stat.sublinesCount }} ванн)</span>
+            <div class="load-bar">
+              <div class="load-fill" :style="{ width: stat.percent + '%' }"></div>
+            </div>
+            <span class="load-percent">{{ stat.percent }}%</span>
+            <span class="load-idle">простой: {{ stat.idleHours }} ч</span>
+          </div>
+        </div>
+      </section>
+
       <!-- === ЗАКАЗЫ === -->
       <section class="panel">
         <header class="panel-header">
           <h2>Заказы</h2>
           <div class="header-actions">
             <button @click="refreshData" class="refresh-btn" title="Обновить">🔄</button>
-            <button @click="addOrder" class="add-btn">➕ Добавить</button>
+            <button v-if="canManage" @click="addOrder" class="add-btn">➕ Добавить</button>
+            <!-- Переключатель режима для собственника -->
+            <button
+              v-if="isOwner"
+              @click="authStore.toggleOwnerManagerMode()"
+              class="mode-toggle-btn"
+              :title="
+                isOwnerViewOnly ? 'Перейти в рабочий режим менеджера' : 'Вернуться к просмотру'
+              "
+            >
+              {{ isOwnerViewOnly ? '✏️ Режим менеджера' : '👁 Режим просмотра' }}
+            </button>
           </div>
         </header>
 
@@ -600,15 +771,17 @@ const debugProgress = computed(() => {
                     <div class="order-header">
                       <span class="order-number">Заказ #{{ order.id }}</span>
                       <span class="order-product">
-                        {{ order.productData?.name || `Продукт #${order.product}` }}
+                        {{ order.productData?.name || order.product_name || `Продукт #${order.product}` }}
                         (Заказчик:
                         {{
                           customerStore.getCustomerById(order.productData?.customer || 0)?.name ||
+                          order.customer_name ||
                           'Не указан'
                         }})
                       </span>
                       <span class="order-coating"
-                        >Покрытие: {{ formatCoating(order.productData?.coating_data) }}</span
+                        >Покрытие:
+                        {{ formatCoating(order.productData?.coating_data || order.product_coating) }}</span
                       >
                       <span class="order-quantity">{{ order.quantity }} шт.</span>
                     </div>
@@ -670,14 +843,17 @@ const debugProgress = computed(() => {
                   </div>
                   <div class="order-actions">
                     <button
+                      v-if="!isOwnerViewOnly"
                       @click.stop="toggleOrderStatus(order)"
                       title="Завершить заказ"
                       class="complete-btn"
                     >
                       ✅
                     </button>
-                    <button @click.stop="editOrder(order.id)" title="Редактировать">✏️</button>
-                    <button @click.stop="deleteOrder(order.id)" title="Удалить">🗑️</button>
+                    <template v-if="canManage">
+                      <button @click.stop="editOrder(order.id)" title="Редактировать">✏️</button>
+                      <button @click.stop="deleteOrder(order.id)" title="Удалить">🗑️</button>
+                    </template>
                   </div>
                 </div>
               </li>
@@ -695,15 +871,17 @@ const debugProgress = computed(() => {
                     <div class="order-header">
                       <span class="order-number">Заказ #{{ order.id }}</span>
                       <span class="order-product">
-                        {{ order.productData?.name || `Продукт #${order.product}` }}
+                        {{ order.productData?.name || order.product_name || `Продукт #${order.product}` }}
                         (Заказчик:
                         {{
                           customerStore.getCustomerById(order.productData?.customer || 0)?.name ||
+                          order.customer_name ||
                           'Не указан'
                         }})
                       </span>
                       <span class="order-coating"
-                        >Покрытие: {{ formatCoating(order.productData?.coating_data) }}</span
+                        >Покрытие:
+                        {{ formatCoating(order.productData?.coating_data || order.product_coating) }}</span
                       >
                       <span class="order-quantity">{{ order.quantity }} шт.</span>
                     </div>
@@ -768,13 +946,16 @@ const debugProgress = computed(() => {
                   </div>
                   <div class="order-actions">
                     <button
+                      v-if="!isOwnerViewOnly"
                       @click.stop="toggleOrderStatus(order)"
                       title="Вернуть в работу"
                       class="return-btn"
                     >
                       🔄
                     </button>
-                    <button @click.stop="editOrder(order.id)" title="Просмотреть">👁️</button>
+                    <button v-if="canManage" @click.stop="editOrder(order.id)" title="Просмотреть">
+                      👁️
+                    </button>
                   </div>
                 </div>
               </li>
@@ -788,19 +969,88 @@ const debugProgress = computed(() => {
       <section class="panel">
         <header class="panel-header">
           <h2>Процессы</h2>
+
+          <!-- Панель управления датой и временем (перенесена сюда) -->
+          <div class="process-controls">
+            <div class="date-controls">
+              <button @click="goToPreviousDate" class="control-btn">◀</button>
+              <button @click="goToTodayDate" class="today-btn">Сегодня</button>
+              <button @click="goToNextDate" class="control-btn" :disabled="isFutureDate">▶</button>
+              <span class="current-date">{{ formattedSelectedDate }}</span>
+            </div>
+
+            <div class="time-controls" v-if="processViewType === 'calendar'">
+              <label>Время от:</label>
+              <input
+                v-model.number="timeRange.start"
+                type="number"
+                min="0"
+                max="23"
+                class="time-input"
+              />
+              <label>до:</label>
+              <input
+                v-model.number="timeRange.end"
+                type="number"
+                min="1"
+                max="24"
+                class="time-input"
+              />
+            </div>
+          </div>
+
           <div class="header-actions">
+            <!-- Переключатель видов -->
+            <div class="view-type-switch">
+              <button
+                @click="processViewType = 'list'"
+                :class="{ active: processViewType === 'list' }"
+                class="view-type-btn"
+                title="Список"
+              >
+                📋 Список
+              </button>
+              <button
+                @click="processViewType = 'calendar'"
+                :class="{ active: processViewType === 'calendar' }"
+                class="view-type-btn"
+                title="Календарь"
+              >
+                📅 Календарь
+              </button>
+            </div>
             <button @click="refreshData" class="refresh-btn" title="Обновить">🔄</button>
           </div>
         </header>
 
         <div class="processes-content">
-          <!-- Процессы отображаются всегда, без привязки к выбранному заказу -->
-          <ProcessCalendar
+          <!-- Новый вид - список -->
+          <ProcessListView
+            v-if="processViewType === 'list'"
             :processes="allProcesses"
             :corrections="allCorrections"
             :boilings="boilings"
             :selected-date="selectedProcessDate"
-            @update:selected-date="selectedProcessDate = resetTime($event)"
+            @add="addProcess"
+            @add-correction="handleAddCorrection"
+            @add-boiling="handleAddBoiling"
+            @edit="editProcess"
+            @delete="deleteProcess"
+            @edit-correction="handleEditCorrection"
+            @delete-correction="handleDeleteCorrection"
+            @edit-boiling="handleEditBoiling"
+            @delete-boiling="handleDeleteBoiling"
+          />
+
+          <!-- Старый вид - календарь/таблица -->
+          <ProcessCalendar
+            v-else
+            :processes="allProcesses"
+            :corrections="allCorrections"
+            :boilings="boilings"
+            :selected-date="selectedProcessDate"
+            :time-range-config="timeRange"
+            @update:selected-date="((selectedProcessDate = resetTime($event)), refreshData())"
             @add="addProcess"
             @add-correction="handleAddCorrection"
             @add-boiling="handleAddBoiling"
@@ -846,6 +1096,68 @@ const debugProgress = computed(() => {
 </template>
 
 <style scoped>
+.process-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.date-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-btn {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.control-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.control-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.today-btn {
+  background: #3b82f6;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.today-btn:hover {
+  background: #2563eb;
+}
+
+.current-date {
+  font-weight: 500;
+  font-size: 0.9rem;
+  margin-left: 4px;
+}
+
+.time-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-input {
+  width: 50px;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+}
+
 /* Стили для состояний загрузки и ошибок */
 .loading-overlay {
   position: absolute;
@@ -899,6 +1211,33 @@ const debugProgress = computed(() => {
 }
 
 .refresh-btn:hover {
+  background: #cbd5e1;
+}
+
+.view-type-switch {
+  display: flex;
+  gap: 2px;
+  background: #e2e8f0;
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.view-type-btn {
+  background: transparent;
+  border: none;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  transition: all 0.2s;
+}
+
+.view-type-btn.active {
+  background: #3b82f6;
+  color: white;
+}
+
+.view-type-btn:not(.active):hover {
   background: #cbd5e1;
 }
 
@@ -1548,5 +1887,100 @@ const debugProgress = computed(() => {
   .mobile-controls {
     grid-column: 1 / -1;
   }
+}
+
+/* === Сводка для собственника === */
+.owner-summary {
+  grid-column: 1 / -1;
+}
+
+.summary-cards {
+  display: flex;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  flex-wrap: wrap;
+}
+
+.summary-card {
+  background: #f1f5f9;
+  border-radius: 8px;
+  padding: 0.75rem 1.25rem;
+  text-align: center;
+  min-width: 140px;
+}
+
+.summary-value {
+  font-size: 1.75rem;
+  font-weight: bold;
+  color: #1e293b;
+}
+
+.summary-label {
+  font-size: 0.85rem;
+  color: #64748b;
+}
+
+.load-table {
+  padding: 0.5rem 1rem 1rem;
+}
+
+.load-title {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  color: #334155;
+}
+
+.load-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.load-name {
+  min-width: 180px;
+  font-size: 0.9rem;
+}
+
+.load-bar {
+  flex-grow: 1;
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.load-fill {
+  height: 100%;
+  background: #3b82f6;
+  border-radius: 5px;
+  transition: width 0.3s ease;
+}
+
+.load-percent {
+  min-width: 45px;
+  text-align: right;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.load-idle {
+  min-width: 110px;
+  font-size: 0.85rem;
+  color: #64748b;
+}
+
+.mode-toggle-btn {
+  background: #1e293b;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.4rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.mode-toggle-btn:hover {
+  background: #334155;
 }
 </style>

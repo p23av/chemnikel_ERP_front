@@ -22,7 +22,9 @@
           required
         />
       </div>
-      <button type="submit" class="submit-btn">Войти</button>
+      <button type="submit" class="submit-btn" :disabled="authStore.isLoading">
+        {{ authStore.isLoading ? 'Вход...' : 'Войти' }}
+      </button>
       <div v-if="errorMessage" class="error-message">{{ errorMessage }}</div>
     </form>
   </div>
@@ -48,10 +50,12 @@ const handleLogin = async () => {
     await authStore.fetchUser()
     await router.push('/dashboard')
   } catch (error: any) {
-    if (error?.status === 401 || error?.message === 'Invalid credentials') {
+    // Плагин ofetch при 401 бросает Error('Unauthorized'), при прочих ошибках API — тело ответа,
+    // при недоступном сервере (502, сеть, таймаут) — FetchError без тела ответа.
+    if (error?.message === 'Unauthorized' || error?.detail) {
       errorMessage.value = 'Неверный логин или пароль'
     } else {
-      console.error('Ошибка входа. Попробуйте позже.')
+      errorMessage.value = 'Сервер недоступен. Попробуйте позже или сообщите администратору.'
     }
     console.error('Ошибка авторизации:', error)
   }
@@ -97,6 +101,11 @@ input {
 
 .submit-btn:hover {
   background-color: #3aa876;
+}
+
+.submit-btn:disabled {
+  background-color: #9e9e9e;
+  cursor: wait;
 }
 
 .error-message {

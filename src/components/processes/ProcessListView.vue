@@ -9,7 +9,13 @@ import CorrectionCard from './CorrectionCard.vue'
 import BoilingCard from './BoilingCard.vue'
 
 import { useLinesStore } from '@/stores/lines'
+import { useAuthStore } from '@/stores/auth'
+import { useNotificationsStore } from '@/stores/notifications'
 const linesStore = useLinesStore()
+const authStore = useAuthStore()
+const notifications = useNotificationsStore()
+// Собственник в режиме просмотра: кнопки добавления скрыты
+const isOwnerViewOnly = computed(() => authStore.isOwnerViewOnly)
 
 const props = defineProps<{
   processes: Process[]
@@ -156,7 +162,7 @@ function getTimelineItemsForColumn(sublineId: number): TimelineItem[] {
 ---------------------------- */
 function handleAdd(line: number, subline: number) {
   if (props.availableQuantity !== undefined && props.availableQuantity <= 0) {
-    alert('Нет доступного количества для работы!')
+    notifications.warning('Нет доступного количества для работы!')
     return
   }
   emit('add', { line, subline })
@@ -190,7 +196,7 @@ function handleAddBoiling(line: number, subline: number) {
             <span class="line-name">{{ col.lineName }}</span>
             <span class="subline-name">{{ col.label }}</span>
           </div>
-          <div class="column-actions">
+          <div class="column-actions" v-if="!isOwnerViewOnly">
             <button
               class="add-btn"
               @click="handleAdd(col.line, col.subline)"
@@ -231,7 +237,7 @@ function handleAddBoiling(line: number, subline: number) {
               :process="item.data as Process"
               :cell-height="60"
               :line-name="getLineName((item.data as Process).line)"
-              style="position: relative; width: 100%; margin-bottom: 8px"
+              style="position: relative; width: 100%"
               @edit="emit('edit', (item.data as Process).id)"
               @delete="emit('delete', (item.data as Process).id)"
             />
@@ -240,7 +246,7 @@ function handleAddBoiling(line: number, subline: number) {
             <CorrectionCard
               v-else-if="item.type === 'correction'"
               :correction="item.data as Correction"
-              style="position: relative; width: 100%; margin-bottom: 8px"
+              style="position: relative; width: 100%"
               @edit="emit('edit-correction', item.data as Correction)"
               @delete="emit('delete-correction', (item.data as Correction).id)"
             />
@@ -249,7 +255,7 @@ function handleAddBoiling(line: number, subline: number) {
             <BoilingCard
               v-else-if="item.type === 'boiling'"
               :boiling="item.data as Boiling"
-              style="position: relative; width: 100%; margin-bottom: 8px"
+              style="position: relative; width: 100%"
               @edit="emit('edit-boiling', item.data as Boiling)"
               @delete="emit('delete-boiling', (item.data as Boiling).id)"
             />
@@ -363,7 +369,7 @@ function handleAddBoiling(line: number, subline: number) {
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .timeline-item {

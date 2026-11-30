@@ -1,6 +1,9 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import type { Boiling } from '@/stores/boilings'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
 
 const props = defineProps<{
   boiling: Boiling
@@ -55,9 +58,8 @@ function handleClick() {
 
 function handleDelete(event: Event) {
   event.stopPropagation()
-  if (confirm('Удалить запись о кипении?')) {
-    emit('delete', props.boiling.id)
-  }
+  // Подтверждение удаления показывает родитель (CustomersView) через confirmDanger
+  emit('delete', props.boiling.id)
 }
 </script>
 
@@ -72,7 +74,14 @@ function handleDelete(event: Event) {
   >
     <div class="boiling-header">
       <span class="boiling-title">🔥 Кипение</span>
-      <button class="delete-btn" @click="handleDelete" title="Удалить">×</button>
+      <button
+        v-if="authStore.canManage"
+        class="delete-btn"
+        @click="handleDelete"
+        title="Удалить"
+      >
+        ×
+      </button>
     </div>
     <div class="boiling-time">{{ displayTime }}</div>
   </div>

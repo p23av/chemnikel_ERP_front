@@ -3,10 +3,12 @@ import { ref, computed, watch, onMounted } from 'vue'
 import type { Boiling } from '@/stores/boilings'
 import { useAuthStore } from '@/stores/auth'
 import { useLinesStore } from '@/stores/lines'
+import { useNotificationsStore } from '@/stores/notifications'
 import type { User } from '@/stores/auth'
 
 const authStore = useAuthStore()
 const linesStore = useLinesStore()
+const notifications = useNotificationsStore()
 
 const props = defineProps({
   modelValue: {
@@ -156,12 +158,20 @@ watch(show, (val) => emit('update:modelValue', val))
 
 onMounted(async () => {
   try {
-    await Promise.all([
-      linesStore.init(),
-      authStore.fetchAllUsers().then((fetchedUsers) => {
-        users.value = fetchedUsers
-      }),
-    ])
+    if (authStore.user?.role === 'worker') {
+      // Рабочему список пользователей недоступен (403): исполнитель — только он сам
+      if (authStore.user) {
+        users.value = [authStore.user]
+      }
+      await linesStore.init()
+    } else {
+      await Promise.all([
+        linesStore.init(),
+        authStore.fetchAllUsers().then((fetchedUsers) => {
+          users.value = fetchedUsers
+        }),
+      ])
+    }
   } catch (error) {
     console.error('Error loading data:', error)
   }
@@ -206,15 +216,15 @@ watch(show, async (val) => {
 // ========== МЕТОДЫ ==========
 function save() {
   if (!form.value.line) {
-    alert('Выберите линию')
+    notifications.warning('Выберите линию')
     return
   }
   if (!form.value.subline) {
-    alert('Выберите ванну')
+    notifications.warning('Выберите ванну')
     return
   }
   if (!form.value.start_time || !form.value.end_time) {
-    alert('Укажите время начала и окончания')
+    notifications.warning('Укажите время начала и окончания')
     return
   }
 
@@ -222,7 +232,7 @@ function save() {
   const start = new Date(form.value.start_time)
   const end = new Date(form.value.end_time)
   if (start >= end) {
-    alert('Время окончания должно быть позже времени начала')
+    notifications.warning('Время окончания должно быть позже времени начала')
     return
   }
 

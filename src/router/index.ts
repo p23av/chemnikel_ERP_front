@@ -33,7 +33,7 @@ const routes = [
     meta: {
       layout: 'MainLayout',
       requiresAuth: true,
-      allowedRoles: ['manager'],
+      allowedRoles: ['manager', 'owner'],
     } as AuthMeta,
   },
   // {
@@ -52,7 +52,7 @@ const routes = [
     meta: {
       layout: 'MainLayout',
       requiresAuth: true,
-      allowedRoles: ['manager', 'worker'],
+      allowedRoles: ['manager', 'worker', 'owner'],
     } as AuthMeta,
   },
   {
@@ -62,7 +62,7 @@ const routes = [
     meta: {
       layout: 'MainLayout',
       requiresAuth: true,
-      allowedRoles: ['manager'],
+      allowedRoles: ['manager', 'owner'],
     } as AuthMeta,
   },
   // {

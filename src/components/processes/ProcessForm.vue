@@ -8,6 +8,9 @@ import { useAuthStore } from '@/stores/auth'
 import type { User } from '@/stores/auth'
 
 import { useLinesStore } from '@/stores/lines'
+import { useNotificationsStore } from '@/stores/notifications'
+
+const notifications = useNotificationsStore()
 const linesStore = useLinesStore()
 
 const productsStore = useProductsStore()
@@ -166,11 +169,13 @@ const filteredOrders = computed(() => {
     const lineCode = selectedLine?.code // Получаем код линии для проверки в coating_data
 
     filtered = filtered.filter((order) => {
-      const product = productsStore.getProductById(order.product)
-      if (!product?.coating_data) return false
+      // Для рабочего справочник деталей недоступен — покрытие берём из самого заказа
+      const coatingData =
+        productsStore.getProductById(order.product)?.coating_data || order.product_coating
+      if (!coatingData) return false
 
       // Проверяем наличие ключа (кода линии) в объекте coating_data
-      return lineCode ? Object.prototype.hasOwnProperty.call(product.coating_data, lineCode) : false
+      return lineCode ? Object.prototype.hasOwnProperty.call(coatingData, lineCode) : false
     })
   }
 
@@ -222,15 +227,23 @@ onMounted(async () => {
   }
 
   try {
-    // Загружаем пользователей и заказчиков параллельно
-    await Promise.all([
-      authStore.fetchAllUsers().then((fetchedUsers) => {
-        if (isComponentMounted.value) {
-          users.value = fetchedUsers
-        }
-      }),
-      customersStore.fetchCustomers(), // Загружаем заказчиков, результат сохраняется в store
-    ])
+    if (authStore.user?.role === 'worker') {
+      // Рабочему списки пользователей и заказчиков недоступны (403):
+      // исполнителем может быть только он сам
+      if (authStore.user) {
+        users.value = [authStore.user]
+      }
+    } else {
+      // Загружаем пользователей и заказчиков параллельно
+      await Promise.all([
+        authStore.fetchAllUsers().then((fetchedUsers) => {
+          if (isComponentMounted.value) {
+            users.value = fetchedUsers
+          }
+        }),
+        customersStore.fetchCustomers(), // Загружаем заказчиков, результат сохраняется в store
+      ])
+    }
   } catch (error: unknown) {
     console.error('Error loading data:', error)
   }
@@ -264,12 +277,13 @@ watch(
           selectedCustomerId.value = product?.customer || null
 
           // Здесь нужно использовать код линии для проверки в coating_data
+          const coatingData = product?.coating_data || order.product_coating
           if (proc.line) {
             const lineCode = linesStore.getLineById(proc.line)?.code
             if (
               lineCode &&
-              product?.coating_data &&
-              !Object.prototype.hasOwnProperty.call(product.coating_data, lineCode)
+              coatingData &&
+              !Object.prototype.hasOwnProperty.call(coatingData, lineCode)
             ) {
               form.value.order = null
             }
@@ -297,26 +311,29 @@ watch(
 // Функция для получения информации о заказе для отображения
 const getOrderDisplayInfo = (order: Order) => {
   const product = productsStore.getProductById(order.product)
-  const productName = product?.name || `Продукт #${order.product}`
+  const productName = product?.name || order.product_name || `Продукт #${order.product}`
 
-  const customerName = product?.customer
-    ? customersStore.getCustomerById(product.customer)?.name || 'Не указан'
-    : 'Не указан'
+  const customerName =
+    (product?.customer
+      ? customersStore.getCustomerById(product.customer)?.name
+      : undefined) ||
+    order.customer_name ||
+    'Не указан'
 
   return `Заказ #${order.id} - ${productName} (Заказчик: ${customerName})`
 }
 
 function save() {
   if (!form.value.order) {
-    alert('Выберите заказ')
+    notifications.warning('Выберите заказ')
     return
   }
   if (!form.value.line) {
-    alert('Выберите линию покрытия')
+    notifications.warning('Выберите линию покрытия')
     return
   }
   if (!form.value.subline) {
-    alert('Выберите ванну')
+    notifications.warning('Выберите ванну')
     return
   }
 
@@ -349,8 +366,8 @@ function cancel() {
       </h2>
 
       <form @submit.prevent="save" class="form">
-        <!-- 1. Выбор заказчика -->
-        <div class="form-group">
+        <!-- 1. Выбор заказчика (рабочему справочник заказчиков недоступен — фильтр скрыт) -->
+        <div class="form-group" v-if="authStore.user?.role !== 'worker'">
           <label for="customer">Заказчик</label>
           <select id="customer" v-model="selectedCustomerId" @change="form.order = null">
             <option :value="null">Все заказчики</option>

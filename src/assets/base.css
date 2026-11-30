@@ -58,6 +58,15 @@
   font-weight: normal;
 }
 
+/* Font Awesome рисует иконки через ::before; сброс выше принудительно
+   ставит этому ::before вес 400 (normal), а глифы solid-иконок живут
+   только в начертании 900 — без этого правила иконки превращаются
+   в «квадраты». */
+.fa-solid::before,
+.fas::before {
+  font-weight: 900;
+}
+
 body {
   min-height: 100vh;
   color: var(--color-text);

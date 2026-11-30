@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 
@@ -15,8 +15,37 @@ const router = useRouter()
 const customersStore = useCustomersStore()
 const productsStore = useProductsStore()
 
+// Рабочий: только доска заказов, без бокового меню
+const isWorker = computed(() => authStore.user?.role === 'worker')
+
+// Инициалы и название роли для шапки
+const userInitials = computed(() => {
+  const name = authStore.user?.full_name || authStore.user?.username || '?'
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('')
+})
+
+const roleLabel = computed(() => {
+  switch (authStore.user?.role) {
+    case 'owner':
+      return 'Собственник'
+    case 'manager':
+      return 'Менеджер'
+    case 'worker':
+      return 'Оператор линии'
+    default:
+      return ''
+  }
+})
+
 // Загружаем данные при монтировании компонента
 onMounted(async () => {
+  // Справочники заказчиков/деталей рабочему недоступны (403) — не запрашиваем
+  if (isWorker.value) return
   try {
     await customersStore.fetchCustomers()
     await productsStore.fetchProducts()
@@ -47,21 +76,21 @@ const allNavItems: NavItem[] = [
     icon: '📊',
     value: 'dashboard',
     to: '/dashboard',
-    roles: ['manager'], // Только менеджер
+    roles: ['manager', 'owner'],
   },
   {
     title: 'Заказы',
     icon: '👥',
     value: 'customers',
     to: '/customers',
-    roles: ['manager', 'worker'], // Менеджер и рабочий
+    roles: ['manager', 'worker', 'owner'],
   },
   {
     title: 'Сотрудники',
     icon: '🧑‍🤝‍🧑',
     value: 'workers',
     to: '/workers',
-    roles: ['manager'], // Только менеджер
+    roles: ['manager', 'owner'],
   },
 ]
 
@@ -85,7 +114,7 @@ const alert = () => {
 
 <template>
   <div class="main-layout">
-    <aside class="sidebar">
+    <aside v-if="!isWorker" class="sidebar">
       <!-- <div class="sidebar-header">Химникель ERP</div> -->
       <nav class="nav">
         <RouterLink v-for="item in navItems" :key="item.title" :to="item.to" class="nav-item">
@@ -103,9 +132,12 @@ const alert = () => {
         </div>
         <div class="topbar-right">
           <button @click="alert" class="settings-btn">⚙️</button>
-          <div class="user-info">
-            <img src="https://randomuser.me/api/portraits/men/85.jpg" alt="User" class="avatar" />
-            <button @click="handleLogout" class="logout-btn">Logout</button>
+          <div class="user-info" v-if="authStore.user">
+            <span class="avatar" :title="roleLabel">{{ userInitials }}</span>
+            <span class="user-name">{{ authStore.user.full_name }}</span>
+            <button @click="handleLogout" class="logout-btn" title="Выйти">
+              <i class="fa-solid fa-right-from-bracket"></i>
+            </button>
           </div>
         </div>
       </header>
@@ -212,14 +244,32 @@ const alert = () => {
   width: 32px;
   height: 32px;
   border-radius: 50%;
+  background: #1e293b;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.user-name {
+  font-size: 0.9rem;
+  color: #1e293b;
 }
 
 .logout-btn {
   background: none;
   border: none;
-  color: #1e293b;
-  font-weight: bold;
+  color: #64748b;
+  font-size: 1.2rem;
   cursor: pointer;
+  padding: 0.25rem;
+  line-height: 1;
+}
+
+.logout-btn:hover {
+  color: #dc2626;
 }
 
 .main-content {

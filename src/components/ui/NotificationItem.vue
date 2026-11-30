@@ -58,6 +58,12 @@ const handleClose = () => {
   border: 1px solid #f5c6cb;
 }
 
+.notification--warning {
+  background: #fff3cd;
+  color: #856404;
+  border: 1px solid #ffeeba;
+}
+
 .notification-content {
   flex: 1;
 }

@@ -3,8 +3,10 @@ import { computed, ref, watch } from 'vue'
 import type { Order } from '@/stores/orders'
 import type { Product } from '@/stores/products'
 import { useCustomersStore } from '@/stores/customers'
+import { useNotificationsStore } from '@/stores/notifications'
 
 const customersStore = useCustomersStore()
+const notifications = useNotificationsStore()
 
 const props = defineProps<{
   modelValue: boolean
@@ -67,7 +69,7 @@ watch(
 function save() {
   // ИСПРАВЛЕНО: проверяем что product не 0
   if (form.value.product === 0 || form.value.quantity === null || form.value.quantity < 1) {
-    alert('Заполните все обязательные поля')
+    notifications.warning('Заполните все обязательные поля')
     return
   }
 

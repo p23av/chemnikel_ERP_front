@@ -1,10 +1,14 @@
 <script lang="ts" setup>
 import { ref, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { useNotificationsStore } from '@/stores/notifications'
+import { useDialog } from '@/composables/useDialog'
 
 import type { User } from '@/stores/auth'
 
 const authStore = useAuthStore()
+const notifications = useNotificationsStore()
+const dialog = useDialog()
 const users = ref<User[]>([])
 const isLoading = ref(false)
 const error = ref<string | null>(null)
@@ -118,7 +122,7 @@ const addUser = async () => {
     resetForm()
     showAddForm.value = false
 
-    alert('Пользователь успешно создан!')
+    notifications.success('Пользователь успешно создан!')
   } catch (err: unknown) {
     if (err instanceof Error) {
       error.value = err.message || 'Ошибка при создании пользователя'
@@ -153,7 +157,7 @@ const updateUser = async () => {
     showAddForm.value = false
     editingUser.value = null
 
-    alert('Пользователь успешно обновлен!')
+    notifications.success('Пользователь успешно обновлен!')
   } catch (err: unknown) {
     if (err instanceof Error) {
       error.value = err.message || 'Ошибка при обновлении пользователя'
@@ -167,7 +171,7 @@ const updateUser = async () => {
 
 // Удаление пользователя
 const deleteUser = async (user: User) => {
-  if (!confirm(`Вы уверены, что хотите удалить пользователя "${user.full_name}"?`)) {
+  if (!(await dialog.confirmDanger(`Удалить пользователя "${user.full_name}"?`))) {
     return
   }
 
@@ -177,7 +181,7 @@ const deleteUser = async (user: User) => {
     // Удаляем из локального списка
     users.value = users.value.filter((u) => u.id !== user.id)
 
-    alert('Пользователь успешно удален!')
+    notifications.success('Пользователь успешно удален!')
   } catch (err: unknown) {
     if (err instanceof Error) {
       error.value = err.message || 'Ошибка при удалении пользователя'
@@ -202,7 +206,7 @@ const toggleUserStatus = async (user: User) => {
       users.value[index] = updatedUser
     }
 
-    alert(`Пользователь ${user.is_active ? 'деактивирован' : 'активирован'}!`)
+    notifications.success(`Пользователь ${user.is_active ? 'деактивирован' : 'активирован'}!`)
   } catch (err: unknown) {
     if (err instanceof Error) {
       error.value = err.message || 'Ошибка при изменении статуса пользователя'
@@ -364,7 +368,7 @@ onMounted(() => {
               <select v-model="newUser.role" required>
                 <option value="worker">Оператор линии</option>
                 <option value="manager">Менеджер</option>
-                <option value="owner">Собственник</option>
+                <option v-if="authStore.user?.role === 'owner'" value="owner">Собственник</option>
               </select>
             </div>
             <div class="form-actions">
@@ -397,7 +401,7 @@ onMounted(() => {
               <select v-model="editingUser.role" required>
                 <option value="worker">Оператор линии</option>
                 <option value="manager">Менеджер</option>
-                <option value="owner">Собственник</option>
+                <option v-if="authStore.user?.role === 'owner'" value="owner">Собственник</option>
               </select>
             </div>
             <div class="form-actions">

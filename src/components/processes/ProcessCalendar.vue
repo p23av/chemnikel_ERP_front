@@ -9,14 +9,21 @@ import CorrectionCard from './CorrectionCard.vue'
 import BoilingCard from './BoilingCard.vue'
 
 import { useLinesStore } from '@/stores/lines'
+import { useAuthStore } from '@/stores/auth'
+import { useNotificationsStore } from '@/stores/notifications'
 const linesStore = useLinesStore()
+const authStore = useAuthStore()
+const notifications = useNotificationsStore()
+// Собственник в режиме просмотра: кнопки добавления скрыты
+const isOwnerViewOnly = computed(() => authStore.isOwnerViewOnly)
 
 const props = defineProps<{
   processes: Process[]
   corrections: Correction[]
   boilings: Boiling[]
   availableQuantity?: number
-  selectedDate: Date // ДОБАВЬ ЭТОТ ПРОПС
+  selectedDate: Date
+  timeRangeConfig?: { start: number; end: number } // новый пропс
 }>()
 
 const emit = defineEmits<{
@@ -213,7 +220,7 @@ const daysInWeek = computed(() => {
 ---------------------------- */
 function handleAdd(line: number, subline: number) {
   if (props.availableQuantity !== undefined && props.availableQuantity <= 0) {
-    alert('Нет доступного количества для работы!')
+    notifications.warning('Нет доступного количества для работы!')
     return
   }
   emit('add', { line, subline })
@@ -371,7 +378,7 @@ function handleAddBoiling(line: number, subline: number) {
 
           <tr>
             <th v-for="col in columns" :key="col.line + '-' + col.subline" class="subline-header">
-              <div class="subline-actions">
+              <div class="subline-actions" v-if="!isOwnerViewOnly">
                 <button
                   class="add-btn-header"
                   @click="handleAdd(col.line, col.subline)"
@@ -542,10 +549,10 @@ function handleAddBoiling(line: number, subline: number) {
   margin-left: 8px;
 }
 
-.view-controls {
+/* .view-controls {
   display: flex;
   gap: 4px;
-}
+} */
 
 .view-btn {
   padding: 6px 12px;
@@ -718,9 +725,9 @@ function handleAddBoiling(line: number, subline: number) {
   .line-header {
     padding: 0;
   }
-  .view-controls {
+  /* .view-controls {
     display: none;
-  }
+  } */
   .calendar-table td {
     height: 40px;
   }

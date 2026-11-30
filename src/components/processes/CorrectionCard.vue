@@ -2,6 +2,9 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import type { Correction } from '@/stores/corrections'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
 
 const props = defineProps<{
   correction: Correction
@@ -14,16 +17,17 @@ const emit = defineEmits<{
 }>()
 
 // Вычисляем смещение по вертикали (как в ProcessCard)
-const cellHeight = computed(() => props.cellHeight ?? 48)
+// const cellHeight = computed(() => props.cellHeight ?? 48)
 
-const topOffset = computed(() => {
-  const correctionDate = new Date(props.correction.correction_time)
-  const minutes = correctionDate.getMinutes()
+const topOffset = 0
+// const topOffset = computed(() => {
+//   const correctionDate = new Date(props.correction.correction_time)
+//   const minutes = correctionDate.getMinutes()
 
-  // Смещение внутри ячейки: минуты / 60 * высота ячейки
-  const minutesOffset = (minutes / 60) * cellHeight.value
-  return minutesOffset
-})
+//   // Смещение внутри ячейки: минуты / 60 * высота ячейки
+//   const minutesOffset = (minutes / 60) * cellHeight.value
+//   return minutesOffset
+// })
 
 // Текст для отображения в зависимости от типа
 const displayText = computed(() => {
@@ -49,9 +53,8 @@ function handleClick() {
 
 function handleDelete(event: Event) {
   event.stopPropagation()
-  if (confirm('Удалить эту коррекцию?')) {
-    emit('delete', props.correction.id)
-  }
+  // Подтверждение удаления показывает родитель (CustomersView) через confirmDanger
+  emit('delete', props.correction.id)
 }
 </script>
 
@@ -65,7 +68,14 @@ function handleDelete(event: Event) {
   >
     <span class="correction-time">{{ displayTime }}</span>
     <span class="correction-value">{{ displayText }}</span>
-    <button class="delete-btn" @click="handleDelete" title="Удалить">×</button>
+    <button
+      v-if="authStore.canManage"
+      class="delete-btn"
+      @click="handleDelete"
+      title="Удалить"
+    >
+      ×
+    </button>
   </div>
 </template>
 
